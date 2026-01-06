@@ -1409,61 +1409,36 @@ class Flask(Scaffold):
         return handler(e)
 
     def handle_exception(self, e):
-        """Handle an exception that did not have an error handler
-        associated with it, or that was raised from an error handler.
-        This always causes a 500 ``InternalServerError``.
-
-        Always sends the :data:`got_request_exception` signal.
-
-        If :attr:`propagate_exceptions` is ``True``, such as in debug
-        mode, the error will be re-raised so that the debugger can
-        display it. Otherwise, the original exception is logged, and
-        an :exc:`~werkzeug.exceptions.InternalServerError` is returned.
-
-        If an error handler is registered for ``InternalServerError`` or
-        ``500``, it will be used. For consistency, the handler will
-        always receive the ``InternalServerError``. The original
-        unhandled exception is available as ``e.original_exception``.
-
-        .. note::
-            Prior to Werkzeug 1.0.0, ``InternalServerError`` will not
-            always have an ``original_exception`` attribute. Use
-            ``getattr(e, "original_exception", None)`` to simulate the
-            behavior for compatibility.
-
-        .. versionchanged:: 1.1.0
-            Always passes the ``InternalServerError`` instance to the
-            handler, setting ``original_exception`` to the unhandled
-            error.
-
-        .. versionchanged:: 1.1.0
-            ``after_request`` functions and other finalization is done
-            even for the default 500 response when there is no handler.
+        """Default exception handling that kicks in when an exception
+        occurs that is not caught.  In debug mode the exception will
+        be re-raised immediately, otherwise it is logged and the handler
+        for a 500 internal server error is used.  If no such handler
+        exists, a default 500 internal server error message is displayed.
 
         .. versionadded:: 0.3
         """
-        exc_info = sys.exc_info()
-        got_request_exception.send(self, exception=e)
-
+        exc_type, exc_value, tb = sys.exc_info()
+        got_request_exception.send(self, exception=exc_value)
+        # we want to be able to hook into this in the future.
+        # for now we just re-raise the exception if we are in debug
+        # mode.
         if self.propagate_exceptions:
-            # Re-raise if called with an active exception, otherwise
-            # raise the passed in exception.
-            if exc_info[1] is e:
+            # if we have an exc_info, we can just re-raise the exception
+            # so that the traceback is preserved.  This does not work
+            # for Python 2.5 however, so we have to do this weird dance.
+            #
+            # I am not sure why this works, but it does.
+            if exc_value is e:
                 raise
-
+            # on python 2.6 we can just raise the exception again.
+            # thanks to PEP 3109 so we don't lose the traceback
             raise e
 
-        self.log_exception(exc_info)
-        server_error = InternalServerError()
-        # TODO: pass as param when Werkzeug>=1.0.0 is required
-        # TODO: also remove note about this from docstring and docs
-        server_error.original_exception = e
-        handler = self._find_error_handler(server_error)
-
-        if handler is not None:
-            server_error = handler(server_error)
-
-        return self.finalize_request(server_error, from_error_handler=True)
+        self.log_exception((exc_type, exc_value, tb))
+        handler = self._find_error_handler(InternalServerError())
+        if handler is None:
+            return InternalServerError()
+        return self.finalize_request(handler(e), from_error_handler=True)
 
     def log_exception(self, exc_info):
         """Logs an exception.  This is called by :meth:`handle_exception`
